@@ -220,7 +220,7 @@ struct NetworksView: View {
                 .padding(.top, 28)
 
             if store.networks.isEmpty {
-                ContentUnavailableView("暂无网络", systemImage: "point.3.connected.trianglepath.dotted", description: Text("接入真实 EasyTier Core 后，这里会显示本机保存的网络实例。"))
+                ContentUnavailableView("暂无网络", systemImage: "point.3.connected.trianglepath.dotted", description: Text("点击右上角添加网络，保存本机的 EasyTier 网络实例。"))
             } else {
                 List {
                     ForEach(store.networks) { profile in
@@ -501,8 +501,8 @@ struct SettingsView: View {
             }
             Section("上游同步") {
                 LabeledContent("核心来源", value: "EasyTier/EasyTier")
-                LabeledContent("接入状态", value: "Rust bridge 待接入")
-                Text("SwiftUI 层不复制上游网络核心；更新 EasyTier 时只需更新 bridge、协议映射和随包核心版本。")
+                LabeledContent("接入状态", value: "官方 FFI 动态加载")
+                Text("SwiftUI 层不复制上游网络核心；更新 EasyTier 时更新源码快照、FFI 和协议映射，再运行同步脚本与自测。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
