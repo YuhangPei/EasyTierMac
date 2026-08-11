@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+dist/
+
+.codex/
+EasyTier/
+
+EasyTier/target/
+EasyTierMac/.build/
+EasyTierMac/.swiftpm/
