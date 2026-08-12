@@ -181,7 +181,7 @@ struct GlobalControlCard: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var statusColor: Color {
+    @MainActor private var statusColor: Color {
         switch store.coreState {
         case .running: .green
         case .starting, .stopping, .degraded: .orange
