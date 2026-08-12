@@ -33,11 +33,16 @@ fi
 app_path="$output_dir/EasyTier.app"
 rm -rf "$app_path"
 mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$app_path/Contents/Frameworks" \
-  "$app_path/Contents/Library/PrivilegedHelperTools"
+  "$app_path/Contents/Library/PrivilegedHelperTools" "$app_path/Contents/Resources/Legal"
 cp "$app_binary" "$app_path/Contents/MacOS/EasyTierMac"
 cp "$helper_binary" "$app_path/Contents/Library/PrivilegedHelperTools/EasyTierPrivilegedHelper"
 cp "$workspace_dir/EasyTierMac/Resources/Info.plist" "$app_path/Contents/Info.plist"
 cp "$workspace_dir/EasyTierMac/Resources/Branding/easytier-icon.png" "$app_path/Contents/Resources/easytier-icon.png"
+cp "$workspace_dir/LICENSE" "$app_path/Contents/Resources/Legal/LICENSE"
+cp "$workspace_dir/NOTICE" "$app_path/Contents/Resources/Legal/NOTICE"
+cp "$workspace_dir/THIRD_PARTY_NOTICES.md" "$app_path/Contents/Resources/Legal/THIRD_PARTY_NOTICES.md"
+cp "$workspace_dir/licenses/EasyTier-LGPL-3.0.txt" "$app_path/Contents/Resources/Legal/EasyTier-LGPL-3.0.txt"
+cp "$workspace_dir/UPSTREAM_COMMIT" "$app_path/Contents/Resources/Legal/UPSTREAM_COMMIT"
 
 if [[ -f "$ffi_artifact" ]]; then
   cp "$ffi_artifact" "$app_path/Contents/Library/PrivilegedHelperTools/libeasytier_ffi.dylib"
