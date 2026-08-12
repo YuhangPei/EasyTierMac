@@ -6,7 +6,9 @@
 
 - 原生 `NavigationSplitView`：概览、网络、诊断、日志、设置。
 - 全局 EasyTier 核心启动/停止开关，以及每个网络实例的独立开关。
-- 网络配置表单与原始 TOML 编辑器；支持生成 TOML、调用官方 FFI 校验并保存。
+- 网络配置表单：网络身份、虚拟地址、监听、初始节点、路由、代理、STUN、安全和性能选项。
+- 网络加号菜单支持新建网络和从本地 TOML 导入；导入后转换为可编辑表单。
+- 表单保存时自动生成 TOML，并调用官方 FFI 校验，不向用户暴露原始 TOML 编辑器。
 - 网络配置保存到 `~/Library/Application Support/EasyTier/networks.json`。
 - 动态加载上游 `easytier-ffi`；找不到 FFI 时回退到 Demo 核心。
 - `scripts/sync-upstream.sh`、`scripts/build-easytier-ffi.sh` 和 `package-app.sh` 支持跟随上游更新、构建和打包。

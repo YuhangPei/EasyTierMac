@@ -9,6 +9,8 @@
 - 菜单栏入口。
 - 全局 EasyTier 核心运行开关。
 - 单个网络实例启停和基础配置编辑。
+- 新建网络、从本地 TOML 导入并转换为表单配置。
+- 网络身份、地址、监听、节点、路由、代理、STUN 和常用运行 flags 的分组编辑。
 - `EasyTierCoreClient` 适配协议与官方 `easytier-ffi` 动态加载实现。
 - 无 FFI 时自动回退到 `DemoCoreClient`，因此 UI 可独立开发和预览。
 

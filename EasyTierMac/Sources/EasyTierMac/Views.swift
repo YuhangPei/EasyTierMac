@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
@@ -212,6 +213,7 @@ struct OverviewView: View {
 
 struct NetworksView: View {
     @Environment(AppStore.self) private var store
+    @State private var isImportingTOML = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -237,10 +239,25 @@ struct NetworksView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("添加网络", systemImage: "plus") {
-                    store.createNetwork()
+                Menu {
+                    Button("新网络", systemImage: "plus.circle") {
+                        store.createNetwork()
+                    }
+                    Button("从本地 TOML 导入…", systemImage: "doc.badge.arrow.up") {
+                        isImportingTOML = true
+                    }
+                } label: {
+                    Label("添加网络", systemImage: "plus")
                 }
             }
+        }
+        .fileImporter(
+            isPresented: $isImportingTOML,
+            allowedContentTypes: [UTType(filenameExtension: "toml") ?? .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            store.importNetwork(from: url)
         }
     }
 }
@@ -349,94 +366,126 @@ struct NetworkConfigurationView: View {
     let profileID: UUID
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        @Bindable var store = store
+        guard let index = store.networks.firstIndex(where: { $0.id == profileID }) else { return AnyView(ContentUnavailableView("网络不存在", systemImage: "questionmark.circle")) }
+
+        return AnyView(VStack(alignment: .leading, spacing: 18) {
             Text("配置")
                 .font(.title2.weight(.semibold))
 
-            GroupBox("网络身份") {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("网络名称", text: Binding(
-                        get: { store.profile(id: profileID)?.name ?? "" },
-                        set: { value in store.updateProfile(profileID) { $0.name = value } }
-                    ))
-                    SecureField("网络密钥", text: Binding(
-                        get: { store.profile(id: profileID)?.networkSecret ?? "" },
-                        set: { value in store.updateProfile(profileID) { $0.networkSecret = value } }
-                    ))
-                    Toggle("自动分配虚拟 IPv4", isOn: Binding(
-                        get: { store.profile(id: profileID)?.usesDHCP ?? true },
-                        set: { value in store.updateProfile(profileID) { $0.usesDHCP = value } }
-                    ))
-                    TextField("虚拟 IPv4 / 掩码", text: Binding(
-                        get: { store.profile(id: profileID)?.virtualIPv4 ?? "" },
-                        set: { value in store.updateProfile(profileID) { $0.virtualIPv4 = value } }
-                    ))
-                    .disabled(store.profile(id: profileID)?.usesDHCP ?? true)
+            GroupBox("基本信息") {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 12) {
+                    GridRow {
+                        Text("网络名称")
+                            .foregroundStyle(.secondary)
+                        TextField("例如：家庭网络", text: Binding(get: { store.networks[index].name }, set: { store.networks[index].name = $0 }))
+                    }
+                    GridRow {
+                        Text("主机名")
+                            .foregroundStyle(.secondary)
+                        TextField("可选", text: Binding(get: { store.networks[index].hostname }, set: { store.networks[index].hostname = $0 }))
+                    }
+                    GridRow {
+                        Text("默认协议")
+                            .foregroundStyle(.secondary)
+                        Picker("默认协议", selection: Binding(get: { store.networks[index].defaultProtocol }, set: { store.networks[index].defaultProtocol = $0 })) {
+                            Text("TCP").tag("tcp")
+                            Text("UDP").tag("udp")
+                            Text("QUIC").tag("quic")
+                            Text("WebSocket").tag("ws")
+                            Text("WireGuard").tag("wg")
+                        }
+                        .labelsHidden()
+                    }
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.vertical, 6)
             }
 
-            DisclosureGroup("连接与监听") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("初始节点")
-                        .font(.subheadline.weight(.medium))
-                    ForEach(store.profile(id: profileID)?.peerURLs ?? [], id: \.self) { peer in
-                        Label(peer, systemImage: "link")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text("支持 TCP、UDP、WG、WS/WSS 和 QUIC 等上游协议。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            GroupBox("网络身份") {
+                VStack(alignment: .leading, spacing: 12) {
+                    SecureField("网络密钥", text: Binding(get: { store.networks[index].networkSecret }, set: { store.networks[index].networkSecret = $0 }))
+                    Toggle("安全模式", isOn: Binding(get: { store.networks[index].secureModeEnabled }, set: { store.networks[index].secureModeEnabled = $0 }))
+                    Toggle("启用加密", isOn: Binding(get: { store.networks[index].enableEncryption }, set: { store.networks[index].enableEncryption = $0 }))
                 }
-                .padding(.top, 8)
+                .textFieldStyle(.roundedBorder)
+                .padding(.vertical, 6)
             }
-            .padding(14)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
 
-            DisclosureGroup("路由、服务与安全") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("子网代理、手动路由和出口节点", systemImage: "point.3.connected.trianglepath.dotted")
-                    Label("VPN Portal、SOCKS5 和端口转发", systemImage: "arrow.left.arrow.right")
-                    Label("ACL 规则链和加密选项", systemImage: "lock.shield")
-                    Text("这些设置将通过分组编辑器逐步接入，避免直接暴露 protobuf 字段。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            GroupBox("虚拟地址") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("通过 DHCP 自动分配 IPv4", isOn: Binding(get: { store.networks[index].usesDHCP }, set: { store.networks[index].usesDHCP = $0 }))
+                    TextField("虚拟 IPv4 / 掩码，例如 10.126.126.2/24", text: Binding(get: { store.networks[index].virtualIPv4 }, set: { store.networks[index].virtualIPv4 = $0 }))
+                        .disabled(store.networks[index].usesDHCP)
+                    Toggle("启用 IPv6", isOn: Binding(get: { store.networks[index].enableIPv6 }, set: { store.networks[index].enableIPv6 = $0 }))
                 }
-                .padding(.top, 8)
+                .textFieldStyle(.roundedBorder)
+                .padding(.vertical, 6)
             }
-            .padding(14)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
 
-            GroupBox("原始 TOML") {
-                VStack(alignment: .leading, spacing: 10) {
-                    TextEditor(text: Binding(
-                        get: { store.profile(id: profileID)?.tomlConfiguration ?? "" },
-                        set: { value in store.updateProfile(profileID) { $0.tomlConfiguration = value } }
-                    ))
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 180)
-                    .padding(6)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            StringListEditor(title: "初始节点", placeholder: "tcp://host:11010", values: Binding(get: { store.networks[index].peerURLs }, set: { store.networks[index].peerURLs = $0 }))
+            StringListEditor(title: "监听地址", placeholder: "tcp://0.0.0.0:11010", values: Binding(get: { store.networks[index].listenerURLs }, set: { store.networks[index].listenerURLs = $0 }))
+            StringListEditor(title: "映射监听地址", placeholder: "可选", values: Binding(get: { store.networks[index].mappedListenerURLs }, set: { store.networks[index].mappedListenerURLs = $0 }))
 
-                    HStack {
-                        Button("根据基础字段生成") {
-                            store.regenerateTOML(profileID)
-                        }
-                        Button("校验并保存") {
-                            Task { await store.validateAndPersistProfile(profileID) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.isBusy)
-                        Spacer()
-                    }
-                    Text("高级字段和上游新增字段会保留在这里；真实核心运行时以此 TOML 为准。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            GroupBox("路由与服务") {
+                VStack(alignment: .leading, spacing: 14) {
+                    StringListEditor(title: "出口节点", placeholder: "节点 IPv4 或 IPv6", values: Binding(get: { store.networks[index].exitNodes }, set: { store.networks[index].exitNodes = $0 }))
+                    StringListEditor(title: "静态路由", placeholder: "例如 192.168.1.0/24", values: Binding(get: { store.networks[index].routes }, set: { store.networks[index].routes = $0 }))
+                    TextField("SOCKS5 代理地址（可选）", text: Binding(get: { store.networks[index].socks5Proxy }, set: { store.networks[index].socks5Proxy = $0 }))
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding(.vertical, 6)
+            }
+
+            GroupBox("发现与性能") {
+                VStack(alignment: .leading, spacing: 12) {
+                    StringListEditor(title: "STUN 服务器", placeholder: "host:port", values: Binding(get: { store.networks[index].stunServers }, set: { store.networks[index].stunServers = $0 }))
+                    StringListEditor(title: "IPv6 STUN 服务器", placeholder: "host:port", values: Binding(get: { store.networks[index].stunServersV6 }, set: { store.networks[index].stunServersV6 = $0 }))
+                    Stepper("MTU：\(store.networks[index].mtu)", value: Binding(get: { store.networks[index].mtu }, set: { store.networks[index].mtu = $0 }), in: 576...9000)
+                    Toggle("优先低延迟路径", isOn: Binding(get: { store.networks[index].latencyFirst }, set: { store.networks[index].latencyFirst = $0 }))
+                    Toggle("启用出口节点能力", isOn: Binding(get: { store.networks[index].enableExitNode }, set: { store.networks[index].enableExitNode = $0 }))
+                    Toggle("禁用虚拟网卡（仅代理/转发）", isOn: Binding(get: { store.networks[index].noTun }, set: { store.networks[index].noTun = $0 }))
+                    Toggle("禁用 P2P 打洞", isOn: Binding(get: { store.networks[index].disableP2P }, set: { store.networks[index].disableP2P = $0 }))
+                    Toggle("禁用中继数据", isOn: Binding(get: { store.networks[index].disableRelayData }, set: { store.networks[index].disableRelayData = $0 }))
                 }
                 .padding(.vertical, 6)
             }
+
+            HStack {
+                Spacer()
+                Button("保存配置") { Task { await store.persistProfile(profileID) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.isBusy)
+            }
+        })
+    }
+}
+
+struct StringListEditor: View {
+    let title: String
+    let placeholder: String
+    @Binding var values: [String]
+
+    var body: some View {
+        GroupBox(title) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(values.indices, id: \.self) { index in
+                    HStack {
+                        TextField(placeholder, text: $values[index])
+                        Button("删除", systemImage: "minus.circle", role: .destructive) {
+                            values.remove(at: index)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                    }
+                }
+                Button("添加", systemImage: "plus") {
+                    values.append("")
+                }
+                .buttonStyle(.borderless)
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(.vertical, 6)
         }
     }
 }

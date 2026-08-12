@@ -123,31 +123,22 @@ final class AppStore {
         mutation(&networks[index])
     }
 
+    func replaceProfile(_ profile: NetworkProfile) {
+        guard let index = networks.firstIndex(where: { $0.id == profile.id }) else { return }
+        networks[index] = profile
+    }
+
     func persistProfile(_ id: UUID) async {
         guard let profile = profile(id: id) else { return }
+        var updated = profile
+        updated.tomlConfiguration = updated.generatedTOML
+        replaceProfile(updated)
         do {
-            try await client.saveNetwork(profile)
-            record("配置已保存", detail: profile.name)
+            try await client.validateConfiguration(updated.tomlConfiguration)
+            try await client.saveNetwork(updated)
+            record("配置已保存", detail: updated.name)
         } catch {
             present(error)
-        }
-    }
-
-    func validateAndPersistProfile(_ id: UUID) async {
-        guard let profile = profile(id: id) else { return }
-        do {
-            let toml = profile.tomlConfiguration.isEmpty ? profile.generatedTOML : profile.tomlConfiguration
-            try await client.validateConfiguration(toml)
-            try await client.saveNetwork(profile)
-            record("配置校验通过", detail: profile.name)
-        } catch {
-            present(error)
-        }
-    }
-
-    func regenerateTOML(_ id: UUID) {
-        updateProfile(id) { profile in
-            profile.tomlConfiguration = profile.generatedTOML
         }
     }
 
@@ -162,6 +153,36 @@ final class AppStore {
             } catch {
                 present(error)
             }
+        }
+    }
+
+    func importNetwork(from url: URL) {
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
+        }
+
+        do {
+            let source = try String(contentsOf: url, encoding: .utf8)
+            var profile = try NetworkProfile.imported(from: source)
+            if networks.contains(where: { $0.id == profile.id }) {
+                profile.id = UUID()
+            }
+            networks.append(profile)
+            selection = .network(profile.id)
+            Task {
+                do {
+                    try await client.validateConfiguration(profile.generatedTOML)
+                    try await client.saveNetwork(profile)
+                    record("已导入网络", detail: profile.name)
+                } catch {
+                    networks.removeAll { $0.id == profile.id }
+                    selection = .networks
+                    present(error)
+                }
+            }
+        } catch {
+            present(error)
         }
     }
 
