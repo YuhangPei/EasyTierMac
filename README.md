@@ -41,6 +41,14 @@ EASYTIER_BUILD_FFI=1 ./package-app.sh
 
 产物位于 `dist/EasyTier.app`。真实网络启动涉及系统网络权限和虚拟网卡，建议在测试机或虚拟机中验证；核心自测不会启动真实网络实例。
 
+`package-app.sh` 默认使用 ad hoc 签名，适合本机运行和测试；发布时可传入 Developer ID：
+
+```bash
+EASYTIER_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./package-app.sh
+```
+
+不要在最终运行包上使用 `EASYTIER_SKIP_CODESIGN=1`，否则 macOS 可能在 dyld 阶段以 `Code Signature Invalid` 终止程序。
+
 ## 跟随 EasyTier 上游
 
 上游源码默认位于同级 `EasyTier/`，该目录被根仓库忽略，不会被本项目 Git 提交复制。同步并查看上游最新提交：
