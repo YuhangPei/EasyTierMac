@@ -10,3 +10,9 @@ EasyTier/
 EasyTier/target/
 EasyTierMac/.build/
 EasyTierMac/.swiftpm/
+
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.provisionprofile

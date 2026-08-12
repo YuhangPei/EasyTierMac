@@ -9,7 +9,7 @@ if [[ ! -f "$manifest" ]]; then
   exit 1
 fi
 
-echo "构建当前 EasyTier 上游 FFI..."
+echo "构建当前 EasyTier 上游 FFI（系统 helper 模式）..."
 if [[ -z "${PROTOC:-}" ]]; then
   if command -v protoc >/dev/null 2>&1; then
     export PROTOC="$(command -v protoc)"
@@ -37,7 +37,16 @@ else
   exit 1
 fi
 
-"${cargo_command[@]}" build --manifest-path "$manifest" --release
+ffi_features="${EASYTIER_FFI_FEATURES:-}"
+if [[ ",${ffi_features}," == *,macos-ne,* ]]; then
+  echo "桌面 macOS 构建不能启用 macos-ne：该 feature 需要额外的 Network Extension 承载 TUN。" >&2
+  exit 1
+fi
+cargo_args=(build --manifest-path "$manifest" --release)
+if [[ -n "$ffi_features" ]]; then
+  cargo_args+=(--features "$ffi_features")
+fi
+"${cargo_command[@]}" "${cargo_args[@]}"
 
 artifact_dir="$workspace_dir/EasyTier/target/release"
 echo "构建产物目录: $artifact_dir"

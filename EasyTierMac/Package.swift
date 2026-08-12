@@ -8,11 +8,16 @@ let package = Package(
     ],
     products: [
         .executable(name: "EasyTierMac", targets: ["EasyTierMac"]),
+        .executable(name: "EasyTierPrivilegedHelper", targets: ["EasyTierPrivilegedHelper"]),
     ],
     targets: [
         .executableTarget(
             name: "EasyTierMac",
             path: "Sources/EasyTierMac"
+        ),
+        .executableTarget(
+            name: "EasyTierPrivilegedHelper",
+            path: "Sources/EasyTierPrivilegedHelper"
         ),
     ]
 )

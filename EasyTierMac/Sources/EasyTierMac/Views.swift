@@ -1,3 +1,5 @@
+import AppKit
+import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -5,6 +7,7 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
+        @Bindable var store = store
         NavigationSplitView {
             SidebarView()
         } detail: {
@@ -13,8 +16,92 @@ struct RootView: View {
         .navigationSplitViewStyle(.balanced)
         .task {
             await store.bootstrap()
+            await store.monitor()
+        }
+        .sheet(isPresented: $store.showTunSetup) {
+            TunSetupView()
+                .environment(store)
+                .frame(width: 560, height: 440)
         }
     }
+}
+
+struct TunSetupView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("安装 EasyTier 网络支持")
+                        .font(.title2.weight(.semibold))
+                    Text(store.tunStatus.title)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text("当前启用的网络需要虚拟网卡来承载虚拟 IPv4、出口节点或代理网段。")
+                .fixedSize(horizontal: false, vertical: true)
+
+            GroupBox("检测结果") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(store.tunStatus.detail, systemImage: store.tunStatus.needsAction ? "exclamationmark.triangle" : "checkmark.circle")
+                        .foregroundStyle(store.tunStatus.needsAction ? .orange : .green)
+                    Text("首次安装需要一次管理员授权。helper 由 launchd 按需启动，主 App 不会以 root 权限运行，之后打开或启动 EasyTier 不需要重复输入密码。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+            }
+
+            if let errorMessage = store.errorMessage, !errorMessage.isEmpty {
+                Label {
+                    Text(errorMessage)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "xmark.octagon.fill")
+                }
+                .font(.callout)
+                .foregroundStyle(.red)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            Spacer()
+
+            HStack {
+                Button(store.authorizationInProgress ? "正在安装系统组件…" : "安装并允许系统网络组件") {
+                    Task { await store.installPrivilegedHelper() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.authorizationInProgress)
+                Button("重新检测") {
+                    store.retryTunDetection()
+                }
+                Spacer()
+                Button("暂时使用无网卡模式") {
+                    Task {
+                        await store.enableNoTunModeForEnabledNetworks()
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.bordered)
+                Button("关闭", role: .cancel) {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(26)
+    }
+
 }
 
 struct SidebarView: View {
@@ -77,7 +164,7 @@ struct GlobalControlCard: View {
             }
 
             Toggle(
-                "全局运行",
+                "核心运行",
                 isOn: Binding(
                     get: { store.isGlobalRunning },
                     set: { _ in store.toggleGlobal() }
@@ -86,7 +173,7 @@ struct GlobalControlCard: View {
             .toggleStyle(.switch)
             .disabled(store.isBusy)
 
-            Text(store.coreState.title)
+            Text(store.isGlobalRunning ? "核心负责承载已启用的网络" : "网络开关仍可设置，启动核心后自动运行")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -196,16 +283,137 @@ struct OverviewView: View {
                         }
                     }
                 }
+
+                GroupBox("网络") {
+                    if store.networks.isEmpty {
+                        Text("暂无网络配置")
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 10)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(store.networks) { profile in
+                                NetworkOverviewCard(profile: profile)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
             }
             .padding(28)
             .frame(maxWidth: 980, alignment: .leading)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(store.isGlobalRunning ? "停止全部网络" : "启动全部网络") {
+                Button(store.isGlobalRunning ? "停止核心" : "启动核心") {
                     store.toggleGlobal()
                 }
                 .disabled(store.isBusy)
+            }
+        }
+    }
+}
+
+struct NetworkOverviewCard: View {
+    let profile: NetworkProfile
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: profile.state.icon)
+                    .foregroundStyle(profile.state == .running ? .green : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.name)
+                        .font(.headline)
+                    Text("\(profile.addressSummary) · \(profile.state.title)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                TrafficValue(title: "上传", value: profile.uploadBytesPerSecond, icon: "arrow.up")
+                TrafficValue(title: "下载", value: profile.downloadBytesPerSecond, icon: "arrow.down")
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                TrafficChartView(samples: profile.trafficHistory)
+                    .frame(height: 86)
+                    .frame(maxWidth: .infinity)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("节点")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    if profile.peers.isEmpty {
+                        Text("暂无已连接节点")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ForEach(Array(profile.peers.prefix(3))) { peer in
+                            HStack(spacing: 6) {
+                                Circle().fill(.green).frame(width: 6, height: 6)
+                                Text(peer.displayName)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if let latency = peer.latencyMilliseconds {
+                                    Text("\(Int(latency)) ms")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .font(.caption)
+                        }
+                        if profile.peers.count > 3 {
+                            Text("还有 \(profile.peers.count - 3) 个节点")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 220, alignment: .leading)
+            }
+
+            if profile.socks5Enabled {
+                Label {
+                    Text("SOCKS5：(profile.socks5Endpoint)")
+                        .textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "network.badge.shield.half.filled")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
+    }
+}
+
+struct TrafficChartView: View {
+    let samples: [TrafficSample]
+
+    var body: some View {
+        Chart(samples) { sample in
+            LineMark(
+                x: .value("时间", sample.date),
+                y: .value("上传", sample.uploadBytesPerSecond)
+            )
+            .foregroundStyle(.blue)
+            .interpolationMethod(.catmullRom)
+            LineMark(
+                x: .value("时间", sample.date),
+                y: .value("下载", sample.downloadBytesPerSecond)
+            )
+            .foregroundStyle(.green)
+            .interpolationMethod(.catmullRom)
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartLegend(.hidden)
+        .overlay {
+            if samples.isEmpty {
+                Text("等待流量数据")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
         }
     }
@@ -319,6 +527,8 @@ struct NetworkDetailView: View {
                         }
                     }
 
+                    ConnectedPeersSection(profile: profile)
+
                     NetworkConfigurationView(profileID: profileID)
                 }
                 .padding(28)
@@ -334,7 +544,7 @@ struct NetworkDetailView: View {
                         )
                     )
                     .toggleStyle(.switch)
-                    .disabled(store.isBusy || !store.isGlobalRunning)
+                    .disabled(store.isBusy)
                 }
                 ToolbarItem(placement: .automatic) {
                     Button("删除网络", systemImage: "trash", role: .destructive) {
@@ -361,6 +571,130 @@ struct NetworkDetailView: View {
     }
 }
 
+struct ConnectedPeersSection: View {
+    let profile: NetworkProfile
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("连接节点")
+                        .font(.title2.weight(.semibold))
+                    Spacer()
+                    Text("\(profile.peers.count) 个节点")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                if profile.peers.isEmpty {
+                    ContentUnavailableView {
+                        Label(
+                            profile.state == .running ? "暂时没有节点路由" : "网络未运行",
+                            systemImage: profile.state == .running ? "person.2.slash" : "pause.circle"
+                        )
+                    } description: {
+                        Text(profile.state == .running ? "网络已启动，但核心尚未返回可用的对等节点。" : "开启此网络后，这里会显示节点地址、路径和连接质量。")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(profile.peers) { peer in
+                            ConnectedPeerRow(peer: peer)
+                            if peer.id != profile.peers.last?.id { Divider() }
+                        }
+                    }
+                }
+
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(.secondary)
+                    if profile.noTun {
+                        Text("当前网络已禁用虚拟网卡，只能使用代理/转发能力。")
+                    } else if profile.state == .running && profile.deviceName.isEmpty {
+                        Text("macOS 使用系统 utun 承载虚拟网络，核心未指定固定设备名 · 本机地址：\(profile.addressSummary)")
+                    } else {
+                        Text("虚拟网卡：\(profile.deviceName.isEmpty ? "未返回" : profile.deviceName) · 本机地址：\(profile.addressSummary)")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+}
+
+struct ConnectedPeerRow: View {
+    let peer: ConnectedPeer
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Circle()
+                .fill(peer.healthTitle == "已连接" ? Color.green : Color.orange)
+                .frame(width: 9, height: 9)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(peer.displayName)
+                        .font(.headline)
+                    Text(peer.healthTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(peer.healthTitle == "已连接" ? .green : .orange)
+                }
+                HStack(spacing: 12) {
+                    Label(peer.address.isEmpty ? "无虚拟地址" : peer.address, systemImage: "network")
+                    Label(peer.connectionType, systemImage: peer.connectionType == "中继" ? "arrow.triangle.branch" : "bolt.horizontal")
+                    if let latency = peer.latencyMilliseconds {
+                        Label(String(format: "%.1f ms", latency), systemImage: "timer")
+                    }
+                    if let loss = peer.lossRate {
+                        Label(String(format: "丢包 %.1f%%", loss * 100), systemImage: "waveform.path.ecg")
+                    }
+                    Label("↑ \(formatPeerBytes(peer.transmittedBytes))", systemImage: "arrow.up")
+                    Label("↓ \(formatPeerBytes(peer.receivedBytes))", systemImage: "arrow.down")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            VStack(alignment: .trailing, spacing: 5) {
+                Text("路由代价 \(peer.routeCost)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !peer.version.isEmpty {
+                    Text(peer.version)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if !peer.copyableIP.isEmpty {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    let ip = peer.copyableIP.split(separator: "/", maxSplits: 1).first.map(String.init) ?? peer.copyableIP
+                    NSPasteboard.general.setString(ip, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                } label: {
+                    Label(copied ? "已复制" : "复制 IP", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 12)
+        .textSelection(.enabled)
+    }
+}
+
+private func formatPeerBytes(_ bytes: UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .binary)
+}
+
 struct NetworkConfigurationView: View {
     @Environment(AppStore.self) private var store
     let profileID: UUID
@@ -384,6 +718,21 @@ struct NetworkConfigurationView: View {
                         Text("主机名")
                             .foregroundStyle(.secondary)
                         TextField("可选", text: Binding(get: { store.networks[index].hostname }, set: { store.networks[index].hostname = $0 }))
+                    }
+                    GridRow {
+                        Text("凭据文件")
+                            .foregroundStyle(.secondary)
+                        TextField("可选的 credential 文件路径", text: Binding(get: { store.networks[index].credentialFile }, set: { store.networks[index].credentialFile = $0 }))
+                    }
+                    GridRow {
+                        Text("网络接入方式")
+                            .foregroundStyle(.secondary)
+                        Picker("网络接入方式", selection: Binding(get: { store.networks[index].networkingMethod }, set: { store.networks[index].networkingMethod = $0 })) {
+                            Text("手动节点").tag("manual")
+                            Text("公共服务器").tag("public_server")
+                            Text("自动发现").tag("auto")
+                        }
+                        .labelsHidden()
                     }
                     GridRow {
                         Text("默认协议")
@@ -417,7 +766,9 @@ struct NetworkConfigurationView: View {
                     Toggle("通过 DHCP 自动分配 IPv4", isOn: Binding(get: { store.networks[index].usesDHCP }, set: { store.networks[index].usesDHCP = $0 }))
                     TextField("虚拟 IPv4 / 掩码，例如 10.126.126.2/24", text: Binding(get: { store.networks[index].virtualIPv4 }, set: { store.networks[index].virtualIPv4 = $0 }))
                         .disabled(store.networks[index].usesDHCP)
+                    Stepper("网络长度：/\(store.networks[index].networkLength)", value: Binding(get: { store.networks[index].networkLength }, set: { store.networks[index].networkLength = $0 }), in: 8...32)
                     Toggle("启用 IPv6", isOn: Binding(get: { store.networks[index].enableIPv6 }, set: { store.networks[index].enableIPv6 = $0 }))
+                    Toggle("自动获取 IPv6 公网地址", isOn: Binding(get: { store.networks[index].featureFlags.ipv6PublicAddressAuto }, set: { store.networks[index].featureFlags.ipv6PublicAddressAuto = $0 }))
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.vertical, 6)
@@ -426,12 +777,26 @@ struct NetworkConfigurationView: View {
             StringListEditor(title: "初始节点", placeholder: "tcp://host:11010", values: Binding(get: { store.networks[index].peerURLs }, set: { store.networks[index].peerURLs = $0 }))
             StringListEditor(title: "监听地址", placeholder: "tcp://0.0.0.0:11010", values: Binding(get: { store.networks[index].listenerURLs }, set: { store.networks[index].listenerURLs = $0 }))
             StringListEditor(title: "映射监听地址", placeholder: "可选", values: Binding(get: { store.networks[index].mappedListenerURLs }, set: { store.networks[index].mappedListenerURLs = $0 }))
+            StringListEditor(title: "代理网段", placeholder: "例如 10.0.0.0/24 或 10.0.0.0/24->192.168.0.0/24", values: Binding(get: { store.networks[index].proxyCIDRs }, set: { store.networks[index].proxyCIDRs = $0 }))
 
             GroupBox("路由与服务") {
                 VStack(alignment: .leading, spacing: 14) {
                     StringListEditor(title: "出口节点", placeholder: "节点 IPv4 或 IPv6", values: Binding(get: { store.networks[index].exitNodes }, set: { store.networks[index].exitNodes = $0 }))
+                    Toggle("启用手动路由", isOn: Binding(get: { store.networks[index].manualRoutesEnabled }, set: { store.networks[index].manualRoutesEnabled = $0 }))
                     StringListEditor(title: "静态路由", placeholder: "例如 192.168.1.0/24", values: Binding(get: { store.networks[index].routes }, set: { store.networks[index].routes = $0 }))
-                    TextField("SOCKS5 代理地址（可选）", text: Binding(get: { store.networks[index].socks5Proxy }, set: { store.networks[index].socks5Proxy = $0 }))
+                    Toggle("启用 SOCKS5 服务", isOn: Binding(get: { store.networks[index].socks5Enabled }, set: { store.networks[index].socks5Enabled = $0 }))
+                    if store.networks[index].socks5Enabled {
+                        TextField("监听地址，例如 socks5://127.0.0.1:1080", text: Binding(get: { store.networks[index].socks5Proxy }, set: { store.networks[index].socks5Proxy = $0 }))
+                        Stepper("监听端口：\(store.networks[index].socks5Port)", value: Binding(get: { store.networks[index].socks5Port }, set: { store.networks[index].socks5Port = $0 }), in: 1...65535)
+                        LabeledContent("应用连接地址", value: store.networks[index].socks5Endpoint)
+                        Text(store.networks[index].noTun
+                             ? "无 TUN 模式已启用：其他程序可通过此 SOCKS5 地址访问虚拟局域网。"
+                             : "其他程序可通过此 SOCKS5 地址访问虚拟局域网；如不需要虚拟网卡，可同时开启下方的无 TUN 模式。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    StringListEditor(title: "中继网络白名单", placeholder: "网络名称", values: Binding(get: { store.networks[index].relayNetworkWhitelist }, set: { store.networks[index].relayNetworkWhitelist = $0 }))
+                    Toggle("启用中继网络白名单", isOn: Binding(get: { store.networks[index].relayNetworkWhitelistEnabled }, set: { store.networks[index].relayNetworkWhitelistEnabled = $0 }))
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.vertical, 6)
@@ -450,6 +815,38 @@ struct NetworkConfigurationView: View {
                 }
                 .padding(.vertical, 6)
             }
+
+            GroupBox("VPN Portal") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("启用 VPN Portal", isOn: Binding(get: { store.networks[index].vpnPortalEnabled }, set: { store.networks[index].vpnPortalEnabled = $0 }))
+                    if store.networks[index].vpnPortalEnabled {
+                        TextField("客户端网段，例如 10.10.0.0", text: Binding(get: { store.networks[index].vpnPortalClientNetworkAddress }, set: { store.networks[index].vpnPortalClientNetworkAddress = $0 }))
+                        Stepper("客户端网络长度：/\(store.networks[index].vpnPortalClientNetworkLength)", value: Binding(get: { store.networks[index].vpnPortalClientNetworkLength }, set: { store.networks[index].vpnPortalClientNetworkLength = $0 }), in: 8...30)
+                        Stepper("WireGuard 监听端口：\(store.networks[index].vpnPortalListenPort)", value: Binding(get: { store.networks[index].vpnPortalListenPort }, set: { store.networks[index].vpnPortalListenPort = $0 }), in: 1...65535)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+
+            GroupBox("高级协议选项") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("仅 P2P", isOn: Binding(get: { store.networks[index].featureFlags.p2pOnly }, set: { store.networks[index].featureFlags.p2pOnly = $0 }))
+                    Toggle("延迟建立 P2P", isOn: Binding(get: { store.networks[index].featureFlags.lazyP2P }, set: { store.networks[index].featureFlags.lazyP2P = $0 }))
+                    Toggle("启用 KCP 代理", isOn: Binding(get: { store.networks[index].featureFlags.enableKCPProxy }, set: { store.networks[index].featureFlags.enableKCPProxy = $0 }))
+                    Toggle("启用 QUIC 代理", isOn: Binding(get: { store.networks[index].featureFlags.enableQUICProxy }, set: { store.networks[index].featureFlags.enableQUICProxy = $0 }))
+                    Toggle("禁用 TCP 打洞", isOn: Binding(get: { store.networks[index].featureFlags.disableTCPHolePunching }, set: { store.networks[index].featureFlags.disableTCPHolePunching = $0 }))
+                    Toggle("禁用 UDP 打洞", isOn: Binding(get: { store.networks[index].featureFlags.disableUDPHolePunching }, set: { store.networks[index].featureFlags.disableUDPHolePunching = $0 }))
+                    Toggle("禁用 UPnP", isOn: Binding(get: { store.networks[index].featureFlags.disableUPnP }, set: { store.networks[index].featureFlags.disableUPnP = $0 }))
+                    Toggle("启用 UDP 广播中继", isOn: Binding(get: { store.networks[index].featureFlags.enableUDPBroadcastRelay }, set: { store.networks[index].featureFlags.enableUDPBroadcastRelay = $0 }))
+                    Toggle("启用 Magic DNS", isOn: Binding(get: { store.networks[index].featureFlags.enableMagicDNS }, set: { store.networks[index].featureFlags.enableMagicDNS = $0 }))
+                    Toggle("启用私有模式", isOn: Binding(get: { store.networks[index].featureFlags.enablePrivateMode }, set: { store.networks[index].featureFlags.enablePrivateMode = $0 }))
+                    TextField("接收带宽限制（留空不限速）", text: Binding(get: { store.networks[index].instanceReceiveBPSLimit }, set: { store.networks[index].instanceReceiveBPSLimit = $0 }))
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding(.vertical, 6)
+            }
+
+            PortForwardEditor(values: Binding(get: { store.networks[index].portForwards }, set: { store.networks[index].portForwards = $0 }))
 
             HStack {
                 Spacer()
@@ -481,6 +878,51 @@ struct StringListEditor: View {
                 }
                 Button("添加", systemImage: "plus") {
                     values.append("")
+                }
+                .buttonStyle(.borderless)
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(.vertical, 6)
+        }
+    }
+}
+
+struct PortForwardEditor: View {
+    @Binding var values: [PortForwardRule]
+
+    var body: some View {
+        GroupBox("端口转发") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(values.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Picker("协议", selection: $values[index].proto) {
+                                Text("TCP").tag("tcp")
+                                Text("UDP").tag("udp")
+                            }
+                            .frame(width: 110)
+                            Spacer()
+                            Button("删除", systemImage: "minus.circle", role: .destructive) {
+                                values.remove(at: index)
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                        }
+                        HStack {
+                            TextField("绑定地址", text: $values[index].bindIP)
+                            TextField("端口", value: $values[index].bindPort, format: .number)
+                                .frame(width: 90)
+                            Text("→")
+                            TextField("目标地址", text: $values[index].destinationIP)
+                            TextField("端口", value: $values[index].destinationPort, format: .number)
+                                .frame(width: 90)
+                        }
+                    }
+                    .padding(10)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                }
+                Button("添加端口转发", systemImage: "plus") {
+                    values.append(PortForwardRule())
                 }
                 .buttonStyle(.borderless)
             }
@@ -529,24 +971,103 @@ struct LogsView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
+        @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "日志", subtitle: "记录核心启动、网络连接和配置错误")
-                .padding(28)
-            List(store.activities) { activity in
-                ActivityRow(activity: activity)
+            HStack(alignment: .bottom) {
+                PageHeader(title: "日志", subtitle: "直接查看 EasyTierMac 与核心操作日志")
+                Spacer()
+                Picker("日志等级", selection: $store.selectedLogLevel) {
+                    ForEach(LogLevel.allCases, id: \.self) { level in
+                        Text(level.title).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 280)
             }
-            .listStyle(.inset)
+            .padding(28)
+
+            if store.visibleLogs.isEmpty {
+                ContentUnavailableView(
+                    store.selectedLogLevel == .off ? "日志显示已关闭" : "暂无日志",
+                    systemImage: "doc.text.magnifyingglass",
+                    description: Text(store.selectedLogLevel == .off ? "将日志等级切换为信息或更详细级别即可查看。" : "核心启动或网络操作后，日志会直接显示在这里。")
+                )
+            } else {
+                List(store.visibleLogs) { entry in
+                    LogEntryRow(entry: entry)
+                }
+                .listStyle(.inset)
+            }
+        }
+        .onChange(of: store.selectedLogLevel) { _, level in
+            Task { await store.setLogLevel(level) }
         }
     }
 }
 
+struct LogEntryRow: View {
+    let entry: LogEntry
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(entry.level.rawValue.uppercased())
+                .font(.caption2.monospaced().weight(.semibold))
+                .foregroundStyle(entry.level == .warn ? .orange : .secondary)
+                .frame(width: 48, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.message)
+                    .textSelection(.enabled)
+                Text(entry.source)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            Text(entry.date, format: .dateTime.hour().minute().second())
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 7)
+    }
+}
+
 struct SettingsView: View {
+    @Environment(AppStore.self) private var store
+    private let storage = EasyTierMacStorage()
+    @State private var confirmUninstall = false
+
     var body: some View {
         Form {
             Section("后台核心") {
                 Toggle("登录时启动 EasyTier", isOn: .constant(false))
                 Toggle("关闭窗口后继续运行", isOn: .constant(true))
                 LabeledContent("本地 RPC 地址", value: "tcp://127.0.0.1:15999")
+                LabeledContent("配置目录", value: storage.rootURL.path)
+            }
+            Section("系统网络组件") {
+                LabeledContent("Helper 状态", value: store.helper.statusTitle)
+                LabeledContent("按需启动", value: "launchd")
+                Text("系统 helper 只负责创建 TUN、配置路由和承载 EasyTier 核心。网络配置保存在用户目录，卸载组件不会删除配置。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button(store.authorizationInProgress ? "正在处理…" : (store.helper.isInstalled ? "重新安装 / 修复" : "安装系统组件")) {
+                        Task { await store.installPrivilegedHelper() }
+                    }
+                    .disabled(store.authorizationInProgress)
+                    Button("重新检测") {
+                        store.retryTunDetection()
+                    }
+                    Spacer()
+                    Button("卸载系统组件", role: .destructive) {
+                        confirmUninstall = true
+                    }
+                    .disabled(store.authorizationInProgress || !store.helper.isInstalled)
+                }
+                if let error = store.errorMessage, !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
             Section("上游同步") {
                 LabeledContent("核心来源", value: "EasyTier/EasyTier")
@@ -566,6 +1087,14 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("设置")
+        .confirmationDialog("卸载 EasyTier 系统组件？", isPresented: $confirmUninstall, titleVisibility: .visible) {
+            Button("卸载并停止核心", role: .destructive) {
+                Task { await store.uninstallPrivilegedHelper() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这会停止当前核心并删除系统 helper、动态库和 launchd 配置，但不会删除网络配置。以后可从这里重新安装。")
+        }
     }
 }
 
@@ -574,19 +1103,89 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button(store.isGlobalRunning ? "停止全部网络" : "启动全部网络") {
+        Text("核心：\(store.coreState.title)")
+            .font(.headline)
+
+        Button(store.isGlobalRunning ? "停止核心" : "启动核心") {
             store.toggleGlobal()
         }
         .disabled(store.isBusy)
 
         Divider()
 
-        Button("打开 EasyTier") {
-            openWindow(id: "main")
+        if store.networks.isEmpty {
+            Text("暂无网络配置")
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(store.networks) { profile in
+                Menu {
+                    Button(profile.enabled ? "停用此网络" : "启用此网络") {
+                        store.toggleNetwork(profile.id)
+                    }
+                    .disabled(store.isBusy)
+
+                    if profile.socks5Enabled {
+                        Button {
+                            copyPeerAddress(profile.socks5Endpoint)
+                        } label: {
+                            Label("复制 SOCKS5：\(profile.socks5Endpoint)", systemImage: "network.badge.shield.half.filled")
+                        }
+                    }
+
+                    Divider()
+                    if profile.peers.isEmpty {
+                        Text(profile.state == .running ? "暂无已连接节点" : "网络未运行")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("已连接节点")
+                        ForEach(profile.peers) { peer in
+                            Button {
+                                copyPeerAddress(peer.copyableIP)
+                            } label: {
+                                Label("\(peer.displayName) · \(peer.copyableIP)", systemImage: "doc.on.doc")
+                            }
+                        }
+                    }
+                } label: {
+                    Label {
+                        Text("\(profile.name) · \(profile.state.title)")
+                    } icon: {
+                        Image(systemName: profile.state.icon)
+                    }
+                }
+            }
         }
 
-        Text("\(store.activeNetworkCount) 个网络运行中")
+        Divider()
+
+        Button("打开 EasyTier") {
+            openMainWindow()
+        }
+
+        Button("退出 EasyTierMac", role: .destructive) {
+            NSApplication.shared.terminate(nil)
+        }
+
+        Text("\(store.activeNetworkCount) 个网络运行中 · \(store.connectedPeerCount) 个节点")
             .foregroundStyle(.secondary)
+        .onChange(of: store.showTunSetup) { _, isPresented in
+            if isPresented {
+                openMainWindow()
+            }
+        }
+    }
+
+    private func copyPeerAddress(_ address: String) {
+        let value = address.split(separator: "/").first.map(String.init) ?? address
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+
+    private func openMainWindow() {
+        openWindow(id: "main")
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 

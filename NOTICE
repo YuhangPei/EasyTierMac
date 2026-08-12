@@ -1,0 +1,15 @@
+EasyTierMac is an independent native macOS client for EasyTier. It is not
+affiliated with, endorsed by, or sponsored by the EasyTier project or its
+maintainers.
+
+Copyright 2026 EasyTierMac contributors.
+
+The bundled EasyTier FFI and Rust networking core are separate upstream
+components from https://github.com/EasyTier/Easytier and remain licensed under
+the GNU Lesser General Public License, version 3 (LGPL-3.0). EasyTier and its
+logos are the property of their respective owners; this notice does not grant
+any trademark rights.
+
+Unless a file or notice says otherwise, this repository's original Swift
+application, documentation, build scripts and branding are licensed under the
+Apache License, Version 2.0. See THIRD_PARTY_NOTICES.md.

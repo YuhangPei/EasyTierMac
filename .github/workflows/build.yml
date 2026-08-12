@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-14
+    env:
+      CLANG_MODULE_CACHE_PATH: /tmp/easytier-clang-cache
+      SWIFT_MODULECACHE_PATH: /tmp/easytier-clang-cache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Type-check Swift targets
+        run: |
+          swiftc -typecheck -parse-as-library \
+            -target arm64-apple-macosx14.0 \
+            -framework Charts \
+            -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+            EasyTierMac/Sources/EasyTierMac/*.swift
+          swiftc -typecheck -parse-as-library \
+            -target arm64-apple-macosx14.0 \
+            -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+            EasyTierMac/Sources/EasyTierPrivilegedHelper/*.swift
+      - name: Core self-test
+        run: ./scripts/run-core-self-test.sh
+      - name: Package app
+        run: ./package-app.sh
+      - name: Verify bundle
+        run: codesign --verify --deep --strict --verbose=2 dist/EasyTier.app

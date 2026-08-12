@@ -11,8 +11,9 @@
 - 单个网络实例启停和基础配置编辑。
 - 新建网络、从本地 TOML 导入并转换为表单配置。
 - 网络身份、地址、监听、节点、路由、代理、STUN 和常用运行 flags 的分组编辑。
-- `EasyTierCoreClient` 适配协议与官方 `easytier-ffi` 动态加载实现。
-- 无 FFI 时自动回退到 `DemoCoreClient`，因此 UI 可独立开发和预览。
+- `EasyTierCoreClient` 通过 Unix socket 调用系统 helper；官方 `easytier-ffi` 只在 helper 中动态加载。
+- `EasyTierPrivilegedHelper` 由 launchd 按需启动，负责 TUN、路由和 EasyTier FFI；首次安装后无需每次启动请求管理员权限。
+- `DemoCoreClient` 保留用于 UI 自测和预览，不作为真实网络运行路径。
 
 ## 本地运行
 
@@ -47,3 +48,4 @@ EasyTierMac/Bridge/easytier_ffi.h
 ```
 
 上游同步、FFI 构建、测试和打包说明见仓库根目录的 `README.md` 与 `UPSTREAM_INTEGRATION.md`。
+Network Extension 生命周期和签名要求见 `docs/network-extension.md`。

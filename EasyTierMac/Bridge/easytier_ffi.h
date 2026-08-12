@@ -19,6 +19,7 @@ int32_t retain_network_instance(const char *const *instance_names, size_t length
 int32_t delete_network_instance(const char *const *instance_names, size_t length);
 int32_t list_instance(EasyTierKeyValuePair *infos, size_t max_length);
 int32_t collect_network_infos(EasyTierKeyValuePair *infos, size_t max_length);
+int32_t set_tun_fd(const char *instance_name, int32_t fd);
 
 int32_t call_json_rpc(
     const char *service_name,

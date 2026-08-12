@@ -10,6 +10,8 @@
 	<string>cn.easytier.EasyTierMac</string>
 	<key>CFBundleName</key>
 	<string>EasyTier</string>
+	<key>CFBundleIconFile</key>
+	<string>easytier-icon.png</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
